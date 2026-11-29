@@ -1,21 +1,26 @@
 import express from "express";
 import { pathToFileURL } from "node:url";
-import { Mistral } from "@mistralai/mistralai";
 
 const PORT = Number(process.env.PORT) || 3002;
-const MODEL = process.env.MISTRAL_CHAT_MODEL || "mistral-small-latest";
+const UPSTREAM_TIMEOUT_MS = Number(process.env.CHAT_TIMEOUT_MS) || 120000;
 const MAX_TURNS = 40;
 const MAX_CHARS = 20000;
 
-const LOCAL_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+function model() {
+  return process.env.CHAT_MODEL || "mistral-small-latest";
+}
+
+function base() {
+  return (process.env.OMNIROUTE_BASE || "http://127.0.0.1:20128/v1").replace(/\/+$/, "");
+}
+
+function bearerToken() {
+  return process.env.OMNIROUTE_API_KEY || process.env.MISTRAL_API_KEY || "";
+}
 
 function localHost(host) {
   const name = String(host || "").toLowerCase().split(":")[0];
-  return LOCAL_HOSTNAMES.has(name);
-}
-
-function apiKey() {
-  return process.env.MISTRAL_API_KEY || "";
+  return new Set(["127.0.0.1", "localhost", "[::1]"]).has(name);
 }
 
 function fail(res, status, code, message) {
@@ -43,6 +48,31 @@ function validateHistory(messages) {
   return null;
 }
 
+function sseFrames(body, signal) {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  async function* frames() {
+    const reader = body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let index;
+        while ((index = buffer.indexOf("\n\n")) !== -1) {
+          yield buffer.slice(0, index);
+          buffer = buffer.slice(index + 2);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (signal && signal.aborted) return;
+    if (buffer.trim()) yield buffer;
+  }
+  return frames();
+}
+
 export function createApp() {
   const app = express();
   app.disable("x-powered-by");
@@ -62,25 +92,32 @@ export function createApp() {
   app.use(express.static(new URL("public", import.meta.url).pathname));
 
   app.get("/api/health", (req, res) => {
-    res.json({ ok: true, model: MODEL, keyConfigured: Boolean(apiKey()) });
+    res.json({ ok: true, model: model(), base: base(), keyConfigured: Boolean(bearerToken()) });
   });
 
   app.post("/api/chat", async (req, res) => {
     const problem = validateHistory(req.body && req.body.messages);
     if (problem) return fail(res, 400, "BAD_REQUEST", problem);
-    if (!apiKey()) {
-      return fail(res, 503, "NO_API_KEY", "Set MISTRAL_API_KEY on the server, then restart.");
-    }
 
-    const client = new Mistral({ apiKey: apiKey() });
     const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
     res.on("close", () => controller.abort());
 
     try {
-      const stream = await client.chat.stream({
-        model: MODEL,
-        messages: req.body.messages,
-      }, { signal: controller.signal });
+      const up = await fetch(`${base()}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(bearerToken() ? { authorization: `Bearer ${bearerToken()}` } : {}),
+        },
+        body: JSON.stringify({ model: model(), messages: req.body.messages, stream: true }),
+        signal: controller.signal,
+      });
+      if (!up.ok) {
+        clearTimeout(timer);
+        const status = up.status === 401 || up.status === 403 ? up.status : 502;
+        return fail(res, status, "PROVIDER_ERROR", "OmniRoute could not complete the request (HTTP " + up.status + ").");
+      }
 
       res.writeHead(200, {
         "content-type": "text/event-stream; charset=utf-8",
@@ -92,28 +129,42 @@ export function createApp() {
           res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
         }
       };
-      send("meta", { model: MODEL });
+      send("meta", { model: model(), base: base() });
 
       let text = "";
-      for await (const event of stream) {
-        const delta = event.data?.choices?.[0]?.delta?.content;
+      for await (const frame of sseFrames(up.body, controller.signal)) {
+        const line = frame.split("\n").find(l => l.startsWith("data: "));
+        if (!line) continue;
+        const data = line.slice(6).trim();
+        if (data === "[DONE]") break;
+        let parsed;
+        try { parsed = JSON.parse(data); } catch { continue; }
+        const delta = parsed.choices?.[0]?.delta?.content;
         if (typeof delta === "string" && delta && text.length + delta.length <= 100000) {
           text += delta;
           send("delta", { text: delta });
         }
       }
-      if (!text.trim()) throw new Error("The response ended without a text result.");
+      clearTimeout(timer);
+      if (!text.trim()) {
+        send("error", { message: "The response ended without a text result." });
+        res.end();
+        return;
+      }
       send("done", { message: { role: "assistant", content: text } });
       res.end();
     } catch (error) {
+      clearTimeout(timer);
       if (res.headersSent) {
         const message = error.name === "AbortError" ? "Stopped." : "The stream failed partway through.";
         res.write(`event: error\ndata: ${JSON.stringify({ message })}\n\n`);
         res.end();
         return;
       }
-      const status = error.status === 401 || error.status === 403 ? error.status : 502;
-      fail(res, status, "PROVIDER_ERROR", "Mistral could not complete the request (HTTP " + (error.status || "unknown") + ").");
+      if (error.name === "AbortError") {
+        return fail(res, 504, "PROVIDER_TIMEOUT", "OmniRoute did not answer in time.");
+      }
+      fail(res, 502, "PROVIDER_UNREACHABLE", "OmniRoute is not reachable at " + base() + ".");
     }
   });
 
@@ -122,6 +173,6 @@ export function createApp() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   createApp().listen(PORT, "127.0.0.1", () => {
-    console.log(`mistral-chat on http://127.0.0.1:${PORT} (model ${MODEL}, key ${apiKey() ? "configured" : "missing"})`);
+    console.log(`mistral-chat on http://127.0.0.1:${PORT} (model ${model()}, via ${base()})`);
   });
 }

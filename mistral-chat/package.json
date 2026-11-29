@@ -1,9 +1,9 @@
 {
   "name": "mistral-chat",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Minimal chat web app driven by the Mistral API through the official TypeScript SDK. Key stays on the server.",
+  "description": "Minimal chat web app driven by an OpenAI-compatible route (OmniRoute) with mistral-small-latest as the default model. Key stays on the server.",
   "engines": {
     "node": ">=20"
   },
@@ -12,7 +12,6 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@mistralai/mistralai": "^3.5.0",
     "express": "^5.2.1"
   }
 }
