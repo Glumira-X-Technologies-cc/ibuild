@@ -19,6 +19,10 @@ function bearerToken() {
   return process.env.OMNIROUTE_API_KEY || process.env.MISTRAL_API_KEY || "";
 }
 
+function publicDir() {
+  return path.join(fileURLToPath(new URL(".", import.meta.url)), "public");
+}
+
 function localHost(host) {
   const name = String(host || "").toLowerCase().split(":")[0];
   return new Set(["127.0.0.1", "localhost", "[::1]"]).has(name);
@@ -90,7 +94,13 @@ export function createApp() {
     next();
   });
 
-  app.use(express.static(path.join(fileURLToPath(new URL(".", import.meta.url)), "public")));
+  app.use(express.static(publicDir()));
+
+  app.get("/", (req, res) => {
+    res.sendFile(path.join(publicDir(), "index.html"), error => {
+      if (error) fail(res, 500, "PAGE_MISSING", "The chat page is missing from the install.");
+    });
+  });
 
   app.get("/api/health", (req, res) => {
     res.json({ ok: true, model: model(), base: base(), keyConfigured: Boolean(bearerToken()) });
@@ -175,5 +185,6 @@ export function createApp() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   createApp().listen(PORT, "127.0.0.1", () => {
     console.log(`mistral-chat on http://127.0.0.1:${PORT} (model ${model()}, via ${base()})`);
+    console.log(`page served from ${publicDir()}`);
   });
 }
