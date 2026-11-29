@@ -1,0 +1,18 @@
+{
+  "name": "mistral-chat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal chat web app driven by the Mistral API through the official TypeScript SDK. Key stays on the server.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@mistralai/mistralai": "^3.5.0",
+    "express": "^5.2.1"
+  }
+}
