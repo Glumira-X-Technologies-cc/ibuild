@@ -17,7 +17,11 @@ const DEFINITIONS={
   // Founder 2026-10-12, verbatim: "can i add the deepseek free model to the production builder in the chat area?", then
   // picked "OpenRouter free (Recommended)". Direct to OpenRouter with OPENROUTER_API_KEY. Only deepseek/*:free ids
   // pass the filter, so an empty catalogue is PROVIDER_MODEL_MISSING and a paid pin is CONFIGURED_MODEL_UNAVAILABLE. Text only.
-  deepseek:{id:'deepseek',name:'DeepSeek (free)',key:'OPENROUTER_API_KEY',modelKey:'OPENROUTER_DEEPSEEK_MODEL',base:'https://openrouter.ai/api/v1',kind:'compatible',imageInput:false,missing:'OpenRouter lists no free DeepSeek model right now. Nothing was sent.',filter:m=>m.id.startsWith('deepseek/')&&m.id.endsWith(':free')}
+  deepseek:{id:'deepseek',name:'DeepSeek (free)',key:'OPENROUTER_API_KEY',modelKey:'OPENROUTER_DEEPSEEK_MODEL',base:'https://openrouter.ai/api/v1',kind:'compatible',imageInput:false,missing:'OpenRouter lists no free DeepSeek model right now. Nothing was sent.',filter:m=>m.id.startsWith('deepseek/')&&m.id.endsWith(':free')},
+  // Founder 2026-11-29: "i want it as a downloadable app with mistral api as the driver", then pointed the
+  // app at the local OmniRoute server (OpenAI-compatible). Bearer comes from OMNIROUTE_API_KEY or
+  // MISTRAL_API_KEY, the model from MISTRAL_CHAT_MODEL, the base from OMNIROUTE_BASE. Text only.
+  mistral:{id:'mistral',name:'Mistral (OmniRoute)',key:'OMNIROUTE_API_KEY',keyAlso:['MISTRAL_API_KEY'],modelKey:'MISTRAL_CHAT_MODEL',base:process.env.OMNIROUTE_BASE||'http://127.0.0.1:20128/v1',kind:'compatible',imageInput:false,defaultModel:'mistral-small-latest',filter:m=>/mistral/i.test(m.id)}
 };
 function providerError(code,message,status=502){return new BuilderError(code,message,status);}
 async function* sseFrames(body,{signal}={}){
@@ -54,7 +58,8 @@ function createProviderService({getKey,store,getContext,fetchImpl=fetch,env=proc
       if(d.id==='grok')list=list.filter(m=>/^grok-/i.test(m.id)&&!/realtime|image|audio|video/i.test(m.id));
       if(d.filter)list=list.filter(d.filter);
       list.sort((a,b)=>(Number(b.created)||Date.parse(b.created)||0)-(Number(a.created)||Date.parse(a.created)||0));
-      const pinned=providerModel(d);if(pinned&&!list.some(m=>m.id===pinned))throw providerError('CONFIGURED_MODEL_UNAVAILABLE','The configured model is not in the selected provider catalogue.',503);
+      let pinned=providerModel(d)||d.defaultModel||'';
+      if(pinned){const hit=list.find(m=>m.id===pinned)||list.find(m=>m.id.endsWith('/'+pinned));if(hit)pinned=hit.id;else if(providerModel(d))throw providerError('CONFIGURED_MODEL_UNAVAILABLE','The configured model is not in the selected provider catalogue.',503);else pinned='';}
       if(d.pinOnly&&!pinned)throw providerError('PROVIDER_MODEL_MISSING',d.missing||'No model is configured for this provider.',503);
       const selected=pinned||(d.id==='gemini'?list.find(m=>/flash/.test(m.id)&&!/preview|exp/.test(m.id))?.id:null)||(d.id==='chatgpt'?list.find(m=>!/mini|nano|preview|\d{4}-\d{2}-\d{2}/.test(m.id))?.id:null)||list[0]?.id;
       if(!selected)throw providerError('PROVIDER_MODEL_MISSING',d.missing||'No suitable model was returned by the selected provider.',503);

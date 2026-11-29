@@ -196,3 +196,15 @@ test('providers: MiniMax is listed, uses its key and endpoint, and asks for its 
  const body=JSON.parse(call.options.body);assert.equal(body.model,'MiniMax-M3');assert.equal(body.reasoning_split,true);assert.equal(call.options.headers.authorization,'Bearer mm-private');
  assert.deepEqual(service.describe().map(p=>p.id).filter(id=>['claude','gemini','minimax','grok'].includes(id)),['claude','gemini','minimax','grok']);
 });
+test('the OmniRoute Mistral lane resolves its default model from a namespaced catalogue and streams',async t=>{
+ const store=createBuilderStore({dataDir:fs.mkdtempSync(path.join(os.tmpdir(),'builder-provider-test-'))});t.after(()=>store.close());
+ const calls=[];
+ const fetchImpl=async(url,options={})=>{calls.push({url,options});if(url.endsWith('/models'))return {ok:true,json:async()=>({data:[{id:'mistralai/mistral-small-latest',created:2},{id:'openai/gpt-test',created:1}]})};return stream(compatible('Driven by OmniRoute'));};
+ const service=createProviderService({getKey:name=>name==='OMNIROUTE_API_KEY'?'test-credential-private':'',store,getContext:async()=>source(),fetchImpl,env:{}});
+ const described=service.describe().find(p=>p.id==='mistral');
+ assert.equal(described.name,'Mistral (OmniRoute)');assert.equal(described.configured,true);
+ const catalogue=await service.models('mistral');assert.equal(catalogue.selected,'mistralai/mistral-small-latest');
+ const res=new Result();await service.chat({body:{requestId:'om-1',conversationId:'om-c',provider:'mistral',text:'Question'}},res);assert.match(res.output,/event: done/);
+ const call=calls.find(c=>c.url.endsWith('/chat/completions'));assert.equal(call.url,'http://127.0.0.1:20128/v1/chat/completions');
+ const body=JSON.parse(call.options.body);assert.equal(body.model,'mistralai/mistral-small-latest');assert.equal(call.options.headers.authorization,'Bearer test-credential-private');
+});
