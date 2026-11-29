@@ -1,5 +1,6 @@
 import express from "express";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
 
 const PORT = Number(process.env.PORT) || 3002;
 const UPSTREAM_TIMEOUT_MS = Number(process.env.CHAT_TIMEOUT_MS) || 120000;
@@ -89,7 +90,7 @@ export function createApp() {
     next();
   });
 
-  app.use(express.static(new URL("public", import.meta.url).pathname));
+  app.use(express.static(path.join(fileURLToPath(new URL(".", import.meta.url)), "public")));
 
   app.get("/api/health", (req, res) => {
     res.json({ ok: true, model: model(), base: base(), keyConfigured: Boolean(bearerToken()) });
