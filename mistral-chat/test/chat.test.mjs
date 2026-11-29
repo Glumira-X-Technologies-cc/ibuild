@@ -137,8 +137,14 @@ test("chat server endpoints", async t => {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { message: "bad key" } }));
     });
+    const originalKey = process.env.OMNIROUTE_API_KEY;
+    process.env.OMNIROUTE_API_KEY = "test-key";
     process.env.OMNIROUTE_BASE = mock.base;
-    t.after(() => { delete process.env.OMNIROUTE_BASE; mock.srv.close(); });
+    t.after(() => {
+      delete process.env.OMNIROUTE_BASE;
+      if (originalKey === undefined) delete process.env.OMNIROUTE_API_KEY; else process.env.OMNIROUTE_API_KEY = originalKey;
+      mock.srv.close();
+    });
     const app = createApp();
     const port = await freePort();
     const server = app.listen(port, "127.0.0.1");
@@ -151,6 +157,7 @@ test("chat server endpoints", async t => {
     assert.equal(res.status, 401);
     const body = await res.json();
     assert.equal(body.error.code, "PROVIDER_ERROR");
+    assert.match(body.error.message, /bad key/);
   });
 
   await t.test("unreachable OmniRoute answers 502 with a clean message", async () => {

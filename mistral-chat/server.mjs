@@ -126,8 +126,12 @@ export function createApp() {
       });
       if (!up.ok) {
         clearTimeout(timer);
+        const detail = await up.text().catch(() => "");
+        let reason = "";
+        try { reason = JSON.parse(detail).error?.message || detail; } catch { reason = detail; }
+        reason = String(reason || "").replace(/\s+/g, " ").trim().slice(0, 300);
         const status = up.status === 401 || up.status === 403 ? up.status : 502;
-        return fail(res, status, "PROVIDER_ERROR", "OmniRoute could not complete the request (HTTP " + up.status + ").");
+        return fail(res, status, "PROVIDER_ERROR", "OmniRoute could not complete the request (HTTP " + up.status + ")." + (reason ? " OmniRoute says: " + reason : ""));
       }
 
       res.writeHead(200, {
